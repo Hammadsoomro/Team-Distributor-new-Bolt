@@ -1,0 +1,355 @@
+import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { supabase as _supabase, isSupabaseEnabled } from '../lib/supabaseClient';
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'team_member';
+  adminId?: string;
+  createdAt: string;
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  password: string;
+  adminId: string;
+  todaySales: number;
+  weeklySales: number;
+  monthlySales: number;
+  achievements: {
+    silver: number;
+    gold: number;
+    platinum: number;
+    diamond: number;
+    ruby: number;
+    sapphire: number;
+  };
+  createdAt: string;
+}
+
+export interface DistributionLine {
+  id: string;
+  content: string;
+  distributedTo: string;
+  distributedAt: string;
+  adminId: string;
+}
+
+export interface DistributionHistory {
+  id: string;
+  line: string;
+  sentTo: string;
+  sentAt: string;
+  adminId: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  message: string;
+  timestamp: string;
+  teamId: string;
+}
+
+interface AppContextType {
+  user: User | null;
+  setUser: (user: User | null) => void;
+  teamMembers: TeamMember[];
+  setTeamMembers: (members: TeamMember[]) => void;
+  distributionQueue: string[];
+  setDistributionQueue: (queue: string[]) => void;
+  distributionHistory: DistributionHistory[];
+  setDistributionHistory: (history: DistributionHistory[]) => void;
+  chatMessages: ChatMessage[];
+  setChatMessages: (messages: ChatMessage[]) => void;
+  distributionSettings: {
+    linesPerMember: number;
+    timeInterval: number; // seconds
+  };
+  setDistributionSettings: (settings: { linesPerMember: number; timeInterval: number }) => void;
+  selectedMemberIds: string[];
+  setSelectedMemberIds: (ids: string[]) => void;
+  isLoading: boolean;
+  setIsLoading: (loading: boolean) => void;
+  login: (email: string, password: string) => Promise<boolean>;
+  logout: () => void;
+  signup: (name: string, email: string, password: string) => Promise<boolean>;
+  addTeamMember: (member: Omit<TeamMember, 'id' | 'createdAt' | 'adminId'>) => void;
+  updateTeamMember: (id: string, updates: Partial<TeamMember>) => void;
+  deleteTeamMember: (id: string) => void;
+  addToQueue: (lines: string[]) => void;
+  distributeLines: () => void;
+  sendChatMessage: (message: string) => void;
+  deduplicateText: (text: string) => string[];
+}
+
+const AppContext = createContext<AppContextType | undefined>(undefined);
+
+export const useApp = () => {
+  const context = useContext(AppContext);
+  if (context === undefined) {
+    throw new Error('useApp must be used within an AppProvider');
+  }
+  return context;
+};
+
+interface AppProviderProps {
+  children: ReactNode;
+}
+
+export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
+  const [user, setUser] = useState<User | null>(null);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [distributionQueue, setDistributionQueue] = useState<string[]>([]);
+  const [distributionHistory, setDistributionHistory] = useState<DistributionHistory[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [distributionSettings, setDistributionSettings] = useState({
+    linesPerMember: 5,
+    timeInterval: 60 // seconds
+  });
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Simple authentication simulation (fallback when Supabase not configured)
+  const simulateAuth = async (email: string, password: string): Promise<User | null> => {
+    if (!email || !password) return null;
+    if (email === 'admin@example.com' && password === 'admin123') {
+      return {
+        id: '1',
+        name: 'Admin User',
+        email: 'admin@example.com',
+        role: 'admin',
+        createdAt: new Date().toISOString()
+      };
+    }
+    return null;
+  };
+
+  const simulateSignup = async (name: string, email: string, password: string): Promise<User | null> => {
+    if (!email || !password) return null;
+    return {
+      id: Date.now().toString(),
+      name,
+      email,
+      role: 'admin',
+      createdAt: new Date().toISOString()
+    };
+  };
+
+  const login = async (email: string, password: string): Promise<boolean> => {
+    setIsLoading(true);
+
+    try {
+      if (isSupabaseEnabled && _supabase) {
+        const { data, error } = await _supabase.auth.signInWithPassword({ email, password });
+        if (error || !data?.user) {
+          console.error('Supabase login error:', error);
+          return false;
+        }
+        const u = data.user;
+        const appUser: User = {
+          id: u.id,
+          name: (u.user_metadata as any)?.name || u.email || 'User',
+          email: u.email || '',
+          role: 'admin',
+          createdAt: new Date().toISOString()
+        };
+        setUser(appUser);
+        return true;
+      }
+
+      const user = await simulateAuth(email, password);
+      if (user) {
+        setUser(user);
+        return true;
+      }
+
+      return false;
+    } catch (error) {
+      console.error('Login error:', error);
+      return false;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const signup = async (name: string, email: string, password: string): Promise<boolean> => {
+    setIsLoading(true);
+
+    try {
+      if (isSupabaseEnabled && _supabase) {
+        const { data, error } = await _supabase.auth.signUp({ email, password, options: { data: { name } } });
+        if (error) {
+          console.error('Supabase signup error:', error);
+          return false;
+        }
+        // If signUp requires confirmation, user may not be immediately available.
+        if (data?.user) {
+          const u = data.user;
+          const appUser: User = {
+            id: u.id,
+            name: (u.user_metadata as any)?.name || name || u.email || 'User',
+            email: u.email || '',
+            role: 'admin',
+            createdAt: new Date().toISOString()
+          };
+          setUser(appUser);
+          return true;
+        }
+        return true;
+      }
+
+      const user = await simulateSignup(name, email, password);
+      if (user) {
+        setUser(user);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('Signup error:', error);
+      return false;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const logout = async () => {
+    if (isSupabaseEnabled && _supabase) {
+      try {
+        await _supabase.auth.signOut();
+      } catch (err) {
+        console.error('Supabase sign out error:', err);
+      }
+    }
+    setUser(null);
+  };
+
+  const addTeamMember = (memberData: Omit<TeamMember, 'id' | 'createdAt' | 'adminId'>) => {
+    if (!user || user.role !== 'admin') return;
+    
+    const newMember: TeamMember = {
+      ...memberData,
+      id: Date.now().toString(),
+      adminId: user.id,
+      todaySales: 0,
+      weeklySales: 0,
+      monthlySales: 0,
+      achievements: {
+        silver: 0,
+        gold: 0,
+        platinum: 0,
+        diamond: 0,
+        ruby: 0,
+        sapphire: 0
+      },
+      createdAt: new Date().toISOString()
+    };
+    
+    setTeamMembers(prev => [...prev, newMember]);
+  };
+
+  const updateTeamMember = (id: string, updates: Partial<TeamMember>) => {
+    setTeamMembers(prev => prev.map(member => 
+      member.id === id ? { ...member, ...updates } : member
+    ));
+  };
+
+  const deleteTeamMember = (id: string) => {
+    setTeamMembers(prev => prev.filter(member => member.id !== id));
+  };
+
+  const deduplicateText = (text: string): string[] => {
+    const lines = text.split('\n').filter(line => line.trim() !== '');
+    const uniqueLines = [...new Set(lines)];
+    return uniqueLines.slice(0, 15); // First 15 unique lines
+  };
+
+  const addToQueue = (lines: string[]) => {
+    setDistributionQueue(prev => [...prev, ...lines]);
+  };
+
+  const distributeLines = () => {
+    if (!user || user.role !== 'admin' || distributionQueue.length === 0 || teamMembers.length === 0) return;
+
+    const { linesPerMember } = distributionSettings;
+    const availableMembers = teamMembers
+      .filter(member => member.adminId === user.id)
+      .filter(member => selectedMemberIds.length === 0 || selectedMemberIds.includes(member.id));
+
+    if (availableMembers.length === 0) return;
+
+    const newHistory: DistributionHistory[] = [];
+    let queueIndex = 0;
+
+    availableMembers.forEach(member => {
+      for (let i = 0; i < linesPerMember && queueIndex < distributionQueue.length; i++) {
+        const line = distributionQueue[queueIndex];
+        newHistory.push({
+          id: `${Date.now()}-${queueIndex}`,
+          line,
+          sentTo: member.name,
+          sentAt: new Date().toISOString(),
+          adminId: user.id
+        });
+        queueIndex++;
+      }
+    });
+
+    setDistributionHistory(prev => [...prev, ...newHistory]);
+    setDistributionQueue(prev => prev.slice(queueIndex));
+  };
+
+  const sendChatMessage = (message: string) => {
+    if (!user) return;
+
+    const newMessage: ChatMessage = {
+      id: Date.now().toString(),
+      senderId: user.id,
+      senderName: user.name,
+      message,
+      timestamp: new Date().toISOString(),
+      teamId: user.role === 'admin' ? user.id : user.adminId || ''
+    };
+
+    setChatMessages(prev => [...prev, newMessage]);
+  };
+
+  const value: AppContextType = {
+    user,
+    setUser,
+    teamMembers,
+    setTeamMembers,
+    distributionQueue,
+    setDistributionQueue,
+    distributionHistory,
+    setDistributionHistory,
+    chatMessages,
+    setChatMessages,
+    distributionSettings,
+    setDistributionSettings,
+    selectedMemberIds,
+    setSelectedMemberIds,
+    isLoading,
+    setIsLoading,
+    login,
+    logout,
+    signup,
+    addTeamMember,
+    updateTeamMember,
+    deleteTeamMember,
+    addToQueue,
+    distributeLines,
+    sendChatMessage,
+    deduplicateText
+  };
+
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+    </AppContext.Provider>
+  );
+};
