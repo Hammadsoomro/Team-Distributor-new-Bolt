@@ -82,9 +82,9 @@ interface AppContextType {
   updateTeamMember: (id: string, updates: Partial<TeamMember>) => void;
   deleteTeamMember: (id: string) => void;
   addToQueue: (lines: string[]) => void;
-  distributeLines: () => void;
+  distributeLines: () => Promise<void>;
   sendChatMessage: (message: string) => void;
-  deduplicateText: (text: string) => string[];
+  deduplicateText: (text: string) => Promise<string[]>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -262,17 +262,44 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     setTeamMembers(prev => prev.filter(member => member.id !== id));
   };
 
-  const deduplicateText = (text: string): string[] => {
-    const lines = text.split('\n').filter(line => line.trim() !== '');
-    const uniqueLines = [...new Set(lines)];
-    return uniqueLines.slice(0, 15); // First 15 unique lines
+  const deduplicateText = async (text: string): Promise<string[]> => {
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    const uniqueLines = Array.from(new Set(lines));
+
+    if (!(isSupabaseEnabled && _supabase && user)) {
+      return uniqueLines.slice(0, 15);
+    }
+
+    try {
+      const { data, error } = await _supabase
+        .from('distributions')
+        .select('line')
+        .eq('admin_id', user.id)
+        .in('line', uniqueLines);
+
+      if (error) {
+        console.error('Supabase dedupe fetch error:', error);
+        return uniqueLines.slice(0, 15);
+      }
+
+      const existingSet = new Set((data || []).map((row: any) => row.line));
+      const filtered = uniqueLines.filter(l => !existingSet.has(l));
+      return filtered.slice(0, 15);
+    } catch (err) {
+      console.error('Deduplication error:', err);
+      return uniqueLines.slice(0, 15);
+    }
   };
 
   const addToQueue = (lines: string[]) => {
-    setDistributionQueue(prev => [...prev, ...lines]);
+    setDistributionQueue(prev => {
+      const existing = new Set(prev);
+      const toAdd = lines.filter(l => !existing.has(l));
+      return [...prev, ...toAdd];
+    });
   };
 
-  const distributeLines = () => {
+  const distributeLines = async () => {
     if (!user || user.role !== 'admin' || distributionQueue.length === 0 || teamMembers.length === 0) return;
 
     const { linesPerMember } = distributionSettings;
@@ -298,6 +325,21 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
         queueIndex++;
       }
     });
+
+    if (isSupabaseEnabled && _supabase && newHistory.length > 0) {
+      try {
+        const payload = newHistory.map(h => ({
+          id: h.id,
+          line: h.line,
+          sent_to: h.sentTo,
+          sent_at: h.sentAt,
+          admin_id: h.adminId
+        }));
+        await _supabase.from('distributions').insert(payload);
+      } catch (err) {
+        console.error('Supabase insert error:', err);
+      }
+    }
 
     setDistributionHistory(prev => [...prev, ...newHistory]);
     setDistributionQueue(prev => prev.slice(queueIndex));
