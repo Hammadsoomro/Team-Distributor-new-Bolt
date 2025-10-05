@@ -13,7 +13,6 @@ import {
   FileText,
   Zap
 } from 'lucide-react';
-import { supabase as _supabase, isSupabaseEnabled } from '../lib/supabaseClient';
 
 const DistributorPage: React.FC = () => {
   const {
@@ -27,7 +26,8 @@ const DistributorPage: React.FC = () => {
     setSelectedMemberIds,
     addToQueue,
     distributeLines,
-    deduplicateText
+    deduplicateText,
+    useBackend
   } = useApp();
 
   const [inputText, setInputText] = useState('');
@@ -67,32 +67,14 @@ const DistributorPage: React.FC = () => {
   });
 
   const fetchDbLines = async () => {
-    if (!(isSupabaseEnabled && _supabase && user)) {
-      // fallback to distinct lines from distributionHistory
-      const unique = Array.from(new Set(distributionHistory.map(h => h.line)));
-      setDbLines(unique);
-      return;
-    }
-
+    // Backend-less mode: derive 'db' lines from in-memory distributionHistory
     setLoadingDbLines(true);
     try {
-      const { data, error } = await _supabase
-        .from('distributions')
-        .select('line')
-        .eq('admin_id', user.id);
-
-      if (error) {
-        console.error('Error fetching db lines:', error);
-        const unique = Array.from(new Set(distributionHistory.map(h => h.line)));
-        setDbLines(unique);
-      } else {
-        const unique = Array.from(new Set((data || []).map((r: any) => r.line)));
-        setDbLines(unique);
-      }
-    } catch (err) {
-      console.error('Fetch db lines error:', err);
       const unique = Array.from(new Set(distributionHistory.map(h => h.line)));
       setDbLines(unique);
+    } catch (err) {
+      console.error('Fetch db lines error (in-memory):', err);
+      setDbLines([]);
     } finally {
       setLoadingDbLines(false);
     }
