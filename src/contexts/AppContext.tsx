@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { supabase as _supabase, isSupabaseEnabled } from '../lib/supabaseClient';
+import localDb from '../lib/localDb';
 
 export interface User {
   id: string;
