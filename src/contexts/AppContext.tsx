@@ -219,7 +219,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
           createdAt: new Date().toISOString()
         };
         setUser(appUser);
-        try { localStorage.setItem('app_user', JSON.stringify(appUser)); } catch (e) {}
+        try { await localDb.setKV('app_user', appUser); } catch (e) {}
         return true;
       }
 
