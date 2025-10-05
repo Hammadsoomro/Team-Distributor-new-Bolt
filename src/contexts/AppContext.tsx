@@ -226,7 +226,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       const authUser = await simulateAuth(email, password);
       if (authUser) {
         setUser(authUser);
-        try { localStorage.setItem('app_user', JSON.stringify(authUser)); } catch (e) {}
+        try { await localDb.setKV('app_user', authUser); } catch (e) {}
         return true;
       }
 
