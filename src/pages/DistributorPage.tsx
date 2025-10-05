@@ -34,6 +34,10 @@ const DistributorPage: React.FC = () => {
   const [deduplicatedLines, setDeduplicatedLines] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
 
+  const [dbLines, setDbLines] = useState<string[]>([]);
+  const [loadingDbLines, setLoadingDbLines] = useState(false);
+  const [timerValue, setTimerValue] = useState<number>(distributionSettings.timeInterval);
+
   const handleTextChange = async (text: string) => {
     setInputText(text);
     if (text.trim()) {
