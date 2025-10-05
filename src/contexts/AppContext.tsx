@@ -148,11 +148,14 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
 
   // Persist distributionSettings when changed
   useEffect(() => {
-    try {
-      localStorage.setItem('distribution_settings', JSON.stringify(distributionSettings));
-    } catch (err) {
-      /* ignore */
-    }
+    const persistSettings = async () => {
+      try {
+        await localDb.setKV('distribution_settings', distributionSettings);
+      } catch (err) {
+        /* ignore */
+      }
+    };
+    persistSettings();
   }, [distributionSettings]);
 
   // Simple authentication simulation (fallback when Supabase not configured)
