@@ -85,6 +85,8 @@ interface AppContextType {
   distributeLines: () => Promise<void>;
   sendChatMessage: (message: string) => void;
   deduplicateText: (text: string) => Promise<string[]>;
+  useBackend: boolean;
+  setUseBackend: (b: boolean) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -113,6 +115,8 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   });
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  // by default run without backend as requested
+  const [useBackend, setUseBackend] = useState(false);
 
   // Simple authentication simulation (fallback when Supabase not configured)
   const simulateAuth = async (email: string, password: string): Promise<User | null> => {
@@ -266,8 +270,14 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
     const uniqueLines = Array.from(new Set(lines));
 
-    if (!(isSupabaseEnabled && _supabase && user)) {
-      return uniqueLines.slice(0, 15);
+    // if backend usage is disabled, just dedupe against in-memory queue/history
+    if (!(useBackend && isSupabaseEnabled && _supabase && user)) {
+      const existingSet = new Set<string>();
+      // consider existing distributed lines (history) and current queue
+      distributionHistory.forEach(h => existingSet.add(h.line));
+      distributionQueue.forEach(q => existingSet.add(q));
+      const filtered = uniqueLines.filter(l => !existingSet.has(l));
+      return filtered.slice(0, 15);
     }
 
     try {
@@ -279,7 +289,11 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
 
       if (error) {
         console.error('Supabase dedupe fetch error:', error);
-        return uniqueLines.slice(0, 15);
+        const existingSet = new Set<string>();
+        distributionHistory.forEach(h => existingSet.add(h.line));
+        distributionQueue.forEach(q => existingSet.add(q));
+        const filtered = uniqueLines.filter(l => !existingSet.has(l));
+        return filtered.slice(0, 15);
       }
 
       const existingSet = new Set((data || []).map((row: any) => row.line));
@@ -289,7 +303,11 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       return filtered.slice(0, 15);
     } catch (err) {
       console.error('Deduplication error:', err);
-      return uniqueLines.slice(0, 15);
+      const existingSet = new Set<string>();
+      distributionHistory.forEach(h => existingSet.add(h.line));
+      distributionQueue.forEach(q => existingSet.add(q));
+      const filtered = uniqueLines.filter(l => !existingSet.has(l));
+      return filtered.slice(0, 15);
     }
   };
 
@@ -328,7 +346,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       }
     });
 
-    if (isSupabaseEnabled && _supabase && newHistory.length > 0) {
+    if (useBackend && isSupabaseEnabled && _supabase && newHistory.length > 0) {
       try {
         const payload = newHistory.map(h => ({
           id: h.id,
@@ -388,7 +406,9 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     addToQueue,
     distributeLines,
     sendChatMessage,
-    deduplicateText
+    deduplicateText,
+    useBackend,
+    setUseBackend
   };
 
   return (
