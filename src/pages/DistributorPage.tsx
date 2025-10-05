@@ -33,10 +33,10 @@ const DistributorPage: React.FC = () => {
   const [deduplicatedLines, setDeduplicatedLines] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
 
-  const handleTextChange = (text: string) => {
+  const handleTextChange = async (text: string) => {
     setInputText(text);
     if (text.trim()) {
-      const deduplicated = deduplicateText(text);
+      const deduplicated = await deduplicateText(text);
       setDeduplicatedLines(deduplicated);
     } else {
       setDeduplicatedLines([]);
@@ -51,8 +51,8 @@ const DistributorPage: React.FC = () => {
     }
   };
 
-  const handleDistribute = () => {
-    distributeLines();
+  const handleDistribute = async () => {
+    await distributeLines();
   };
 
   const availableMembers = teamMembers.filter(member => member.adminId === user?.id);
