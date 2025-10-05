@@ -283,6 +283,8 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       }
 
       const existingSet = new Set((data || []).map((row: any) => row.line));
+      // also exclude lines already in the current in-memory queue
+      distributionQueue.forEach(q => existingSet.add(q));
       const filtered = uniqueLines.filter(l => !existingSet.has(l));
       return filtered.slice(0, 15);
     } catch (err) {
