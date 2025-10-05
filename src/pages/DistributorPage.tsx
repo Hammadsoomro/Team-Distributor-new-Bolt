@@ -13,6 +13,7 @@ import {
   FileText,
   Zap
 } from 'lucide-react';
+import { supabase as _supabase, isSupabaseEnabled } from '../lib/supabaseClient';
 
 const DistributorPage: React.FC = () => {
   const {
