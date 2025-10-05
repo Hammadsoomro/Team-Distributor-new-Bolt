@@ -66,6 +66,45 @@ const DistributorPage: React.FC = () => {
     return new Date(h.sentAt).toDateString() === today;
   });
 
+  const fetchDbLines = async () => {
+    if (!(isSupabaseEnabled && _supabase && user)) {
+      // fallback to distinct lines from distributionHistory
+      const unique = Array.from(new Set(distributionHistory.map(h => h.line)));
+      setDbLines(unique);
+      return;
+    }
+
+    setLoadingDbLines(true);
+    try {
+      const { data, error } = await _supabase
+        .from('distributions')
+        .select('line')
+        .eq('admin_id', user.id);
+
+      if (error) {
+        console.error('Error fetching db lines:', error);
+        const unique = Array.from(new Set(distributionHistory.map(h => h.line)));
+        setDbLines(unique);
+      } else {
+        const unique = Array.from(new Set((data || []).map((r: any) => r.line)));
+        setDbLines(unique);
+      }
+    } catch (err) {
+      console.error('Fetch db lines error:', err);
+      const unique = Array.from(new Set(distributionHistory.map(h => h.line)));
+      setDbLines(unique);
+    } finally {
+      setLoadingDbLines(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchDbLines();
+    // keep timerValue in sync
+    setTimerValue(distributionSettings.timeInterval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <Layout>
       <div className="p-6">
