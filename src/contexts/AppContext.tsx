@@ -118,9 +118,55 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   // by default run without backend as requested
   const [useBackend, setUseBackend] = useState(false);
 
+  // Load persisted state from localStorage (backend-less mode)
+  useEffect(() => {
+    try {
+      const storedMembers = localStorage.getItem('team_members');
+      if (storedMembers) setTeamMembers(JSON.parse(storedMembers));
+
+      const storedHistory = localStorage.getItem('distribution_history');
+      if (storedHistory) setDistributionHistory(JSON.parse(storedHistory));
+
+      const storedQueue = localStorage.getItem('distribution_queue');
+      if (storedQueue) setDistributionQueue(JSON.parse(storedQueue));
+
+      const storedUser = localStorage.getItem('app_user');
+      if (storedUser) setUser(JSON.parse(storedUser));
+
+      const storedSettings = localStorage.getItem('distribution_settings');
+      if (storedSettings) setDistributionSettings(JSON.parse(storedSettings));
+    } catch (err) {
+      console.error('Error loading local storage:', err);
+    }
+  }, []);
+
+  // Persist distributionSettings when changed
+  useEffect(() => {
+    try {
+      localStorage.setItem('distribution_settings', JSON.stringify(distributionSettings));
+    } catch (err) {
+      /* ignore */
+    }
+  }, [distributionSettings]);
+
   // Simple authentication simulation (fallback when Supabase not configured)
   const simulateAuth = async (email: string, password: string): Promise<User | null> => {
     if (!email || !password) return null;
+
+    // Check for team member credentials in local teamMembers
+    const member = teamMembers.find(m => m.email === email && m.password === password);
+    if (member) {
+      return {
+        id: member.id,
+        name: member.name,
+        email: member.email,
+        role: 'team_member',
+        adminId: member.adminId,
+        createdAt: member.createdAt
+      };
+    }
+
+    // fallback admin
     if (email === 'admin@example.com' && password === 'admin123') {
       return {
         id: '1',
@@ -130,6 +176,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
         createdAt: new Date().toISOString()
       };
     }
+
     return null;
   };
 
@@ -148,7 +195,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     setIsLoading(true);
 
     try {
-      if (isSupabaseEnabled && _supabase) {
+      if (isSupabaseEnabled && _supabase && useBackend) {
         const { data, error } = await _supabase.auth.signInWithPassword({ email, password });
         if (error || !data?.user) {
           console.error('Supabase login error:', error);
@@ -163,12 +210,14 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
           createdAt: new Date().toISOString()
         };
         setUser(appUser);
+        try { localStorage.setItem('app_user', JSON.stringify(appUser)); } catch (e) {}
         return true;
       }
 
-      const user = await simulateAuth(email, password);
-      if (user) {
-        setUser(user);
+      const authUser = await simulateAuth(email, password);
+      if (authUser) {
+        setUser(authUser);
+        try { localStorage.setItem('app_user', JSON.stringify(authUser)); } catch (e) {}
         return true;
       }
 
@@ -222,7 +271,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   };
 
   const logout = async () => {
-    if (isSupabaseEnabled && _supabase) {
+    if (isSupabaseEnabled && _supabase && useBackend) {
       try {
         await _supabase.auth.signOut();
       } catch (err) {
@@ -230,11 +279,12 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       }
     }
     setUser(null);
+    try { localStorage.removeItem('app_user'); } catch (e) {}
   };
 
   const addTeamMember = (memberData: Omit<TeamMember, 'id' | 'createdAt' | 'adminId'>) => {
     if (!user || user.role !== 'admin') return;
-    
+
     const newMember: TeamMember = {
       ...memberData,
       id: Date.now().toString(),
@@ -252,18 +302,28 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       },
       createdAt: new Date().toISOString()
     };
-    
-    setTeamMembers(prev => [...prev, newMember]);
+
+    setTeamMembers(prev => {
+      const updated = [...prev, newMember];
+      try { localStorage.setItem('team_members', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
   const updateTeamMember = (id: string, updates: Partial<TeamMember>) => {
-    setTeamMembers(prev => prev.map(member => 
-      member.id === id ? { ...member, ...updates } : member
-    ));
+    setTeamMembers(prev => {
+      const updated = prev.map(member => member.id === id ? { ...member, ...updates } : member);
+      try { localStorage.setItem('team_members', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
   const deleteTeamMember = (id: string) => {
-    setTeamMembers(prev => prev.filter(member => member.id !== id));
+    setTeamMembers(prev => {
+      const updated = prev.filter(member => member.id !== id);
+      try { localStorage.setItem('team_members', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
   const deduplicateText = async (text: string): Promise<string[]> => {
@@ -315,7 +375,9 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     setDistributionQueue(prev => {
       const existing = new Set(prev);
       const toAdd = lines.filter(l => !existing.has(l));
-      return [...prev, ...toAdd];
+      const updated = [...prev, ...toAdd];
+      try { localStorage.setItem('distribution_queue', JSON.stringify(updated)); } catch (e) {}
+      return updated;
     });
   };
 
@@ -361,8 +423,17 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       }
     }
 
-    setDistributionHistory(prev => [...prev, ...newHistory]);
-    setDistributionQueue(prev => prev.slice(queueIndex));
+    setDistributionHistory(prev => {
+      const updated = [...prev, ...newHistory];
+      try { localStorage.setItem('distribution_history', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
+
+    setDistributionQueue(prev => {
+      const updated = prev.slice(queueIndex);
+      try { localStorage.setItem('distribution_queue', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
   const sendChatMessage = (message: string) => {
