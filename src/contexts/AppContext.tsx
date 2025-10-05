@@ -119,26 +119,31 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   // by default run without backend as requested
   const [useBackend, setUseBackend] = useState(false);
 
-  // Load persisted state from localStorage (backend-less mode)
+  // Load persisted state from IndexedDB (backend-less mode)
   useEffect(() => {
-    try {
-      const storedMembers = localStorage.getItem('team_members');
-      if (storedMembers) setTeamMembers(JSON.parse(storedMembers));
+    const init = async () => {
+      try {
+        await localDb.init();
+        const storedMembers = await localDb.getKV<TeamMember[]>('team_members');
+        if (storedMembers) setTeamMembers(storedMembers);
 
-      const storedHistory = localStorage.getItem('distribution_history');
-      if (storedHistory) setDistributionHistory(JSON.parse(storedHistory));
+        const storedHistory = await localDb.getKV<DistributionHistory[]>('distribution_history');
+        if (storedHistory) setDistributionHistory(storedHistory);
 
-      const storedQueue = localStorage.getItem('distribution_queue');
-      if (storedQueue) setDistributionQueue(JSON.parse(storedQueue));
+        const storedQueue = await localDb.getKV<string[]>('distribution_queue');
+        if (storedQueue) setDistributionQueue(storedQueue);
 
-      const storedUser = localStorage.getItem('app_user');
-      if (storedUser) setUser(JSON.parse(storedUser));
+        const storedUser = await localDb.getKV<User>('app_user');
+        if (storedUser) setUser(storedUser);
 
-      const storedSettings = localStorage.getItem('distribution_settings');
-      if (storedSettings) setDistributionSettings(JSON.parse(storedSettings));
-    } catch (err) {
-      console.error('Error loading local storage:', err);
-    }
+        const storedSettings = await localDb.getKV<{ linesPerMember: number; timeInterval: number }>('distribution_settings');
+        if (storedSettings) setDistributionSettings(storedSettings);
+      } catch (err) {
+        console.error('Error loading local DB:', err);
+      }
+    };
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Persist distributionSettings when changed
