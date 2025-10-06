@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { supabase as _supabase, isSupabaseEnabled } from '../lib/supabaseClient';
+import localDb from '../lib/localDb';
 
 export interface User {
   id: string;
@@ -82,9 +83,11 @@ interface AppContextType {
   updateTeamMember: (id: string, updates: Partial<TeamMember>) => void;
   deleteTeamMember: (id: string) => void;
   addToQueue: (lines: string[]) => void;
-  distributeLines: () => void;
+  distributeLines: () => Promise<void>;
   sendChatMessage: (message: string) => void;
-  deduplicateText: (text: string) => string[];
+  deduplicateText: (text: string) => Promise<string[]>;
+  useBackend: boolean;
+  setUseBackend: (b: boolean) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -113,10 +116,66 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   });
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  // by default run without backend as requested
+  const [useBackend, setUseBackend] = useState(false);
+
+  // Load persisted state from IndexedDB (backend-less mode)
+  useEffect(() => {
+    const init = async () => {
+      try {
+        await localDb.init();
+        const storedMembers = await localDb.getKV<TeamMember[]>('team_members');
+        if (storedMembers) setTeamMembers(storedMembers);
+
+        const storedHistory = await localDb.getKV<DistributionHistory[]>('distribution_history');
+        if (storedHistory) setDistributionHistory(storedHistory);
+
+        const storedQueue = await localDb.getKV<string[]>('distribution_queue');
+        if (storedQueue) setDistributionQueue(storedQueue);
+
+        const storedUser = await localDb.getKV<User>('app_user');
+        if (storedUser) setUser(storedUser);
+
+        const storedSettings = await localDb.getKV<{ linesPerMember: number; timeInterval: number }>('distribution_settings');
+        if (storedSettings) setDistributionSettings(storedSettings);
+      } catch (err) {
+        console.error('Error loading local DB:', err);
+      }
+    };
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist distributionSettings when changed
+  useEffect(() => {
+    const persistSettings = async () => {
+      try {
+        await localDb.setKV('distribution_settings', distributionSettings);
+      } catch (err) {
+        /* ignore */
+      }
+    };
+    persistSettings();
+  }, [distributionSettings]);
 
   // Simple authentication simulation (fallback when Supabase not configured)
   const simulateAuth = async (email: string, password: string): Promise<User | null> => {
     if (!email || !password) return null;
+
+    // Check for team member credentials in local teamMembers
+    const member = teamMembers.find(m => m.email === email && m.password === password);
+    if (member) {
+      return {
+        id: member.id,
+        name: member.name,
+        email: member.email,
+        role: 'team_member',
+        adminId: member.adminId,
+        createdAt: member.createdAt
+      };
+    }
+
+    // fallback admin
     if (email === 'admin@example.com' && password === 'admin123') {
       return {
         id: '1',
@@ -126,6 +185,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
         createdAt: new Date().toISOString()
       };
     }
+
     return null;
   };
 
@@ -144,7 +204,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     setIsLoading(true);
 
     try {
-      if (isSupabaseEnabled && _supabase) {
+      if (isSupabaseEnabled && _supabase && useBackend) {
         const { data, error } = await _supabase.auth.signInWithPassword({ email, password });
         if (error || !data?.user) {
           console.error('Supabase login error:', error);
@@ -159,12 +219,14 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
           createdAt: new Date().toISOString()
         };
         setUser(appUser);
+        try { await localDb.setKV('app_user', appUser); } catch (e) {}
         return true;
       }
 
-      const user = await simulateAuth(email, password);
-      if (user) {
-        setUser(user);
+      const authUser = await simulateAuth(email, password);
+      if (authUser) {
+        setUser(authUser);
+        try { await localDb.setKV('app_user', authUser); } catch (e) {}
         return true;
       }
 
@@ -218,7 +280,7 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   };
 
   const logout = async () => {
-    if (isSupabaseEnabled && _supabase) {
+    if (isSupabaseEnabled && _supabase && useBackend) {
       try {
         await _supabase.auth.signOut();
       } catch (err) {
@@ -226,11 +288,12 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       }
     }
     setUser(null);
+    try { localStorage.removeItem('app_user'); } catch (e) {}
   };
 
   const addTeamMember = (memberData: Omit<TeamMember, 'id' | 'createdAt' | 'adminId'>) => {
     if (!user || user.role !== 'admin') return;
-    
+
     const newMember: TeamMember = {
       ...memberData,
       id: Date.now().toString(),
@@ -248,31 +311,86 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       },
       createdAt: new Date().toISOString()
     };
-    
-    setTeamMembers(prev => [...prev, newMember]);
+
+    setTeamMembers(prev => {
+      const updated = [...prev, newMember];
+      try { localStorage.setItem('team_members', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
   const updateTeamMember = (id: string, updates: Partial<TeamMember>) => {
-    setTeamMembers(prev => prev.map(member => 
-      member.id === id ? { ...member, ...updates } : member
-    ));
+    setTeamMembers(prev => {
+      const updated = prev.map(member => member.id === id ? { ...member, ...updates } : member);
+      try { localStorage.setItem('team_members', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
   const deleteTeamMember = (id: string) => {
-    setTeamMembers(prev => prev.filter(member => member.id !== id));
+    setTeamMembers(prev => {
+      const updated = prev.filter(member => member.id !== id);
+      try { localStorage.setItem('team_members', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
-  const deduplicateText = (text: string): string[] => {
-    const lines = text.split('\n').filter(line => line.trim() !== '');
-    const uniqueLines = [...new Set(lines)];
-    return uniqueLines.slice(0, 15); // First 15 unique lines
+  const deduplicateText = async (text: string): Promise<string[]> => {
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    const uniqueLines = Array.from(new Set(lines));
+
+    // if backend usage is disabled, just dedupe against in-memory queue/history
+    if (!(useBackend && isSupabaseEnabled && _supabase && user)) {
+      const existingSet = new Set<string>();
+      // consider existing distributed lines (history) and current queue
+      distributionHistory.forEach(h => existingSet.add(h.line));
+      distributionQueue.forEach(q => existingSet.add(q));
+      const filtered = uniqueLines.filter(l => !existingSet.has(l));
+      return filtered.slice(0, 15);
+    }
+
+    try {
+      const { data, error } = await _supabase
+        .from('distributions')
+        .select('line')
+        .eq('admin_id', user.id)
+        .in('line', uniqueLines);
+
+      if (error) {
+        console.error('Supabase dedupe fetch error:', error);
+        const existingSet = new Set<string>();
+        distributionHistory.forEach(h => existingSet.add(h.line));
+        distributionQueue.forEach(q => existingSet.add(q));
+        const filtered = uniqueLines.filter(l => !existingSet.has(l));
+        return filtered.slice(0, 15);
+      }
+
+      const existingSet = new Set((data || []).map((row: any) => row.line));
+      // also exclude lines already in the current in-memory queue
+      distributionQueue.forEach(q => existingSet.add(q));
+      const filtered = uniqueLines.filter(l => !existingSet.has(l));
+      return filtered.slice(0, 15);
+    } catch (err) {
+      console.error('Deduplication error:', err);
+      const existingSet = new Set<string>();
+      distributionHistory.forEach(h => existingSet.add(h.line));
+      distributionQueue.forEach(q => existingSet.add(q));
+      const filtered = uniqueLines.filter(l => !existingSet.has(l));
+      return filtered.slice(0, 15);
+    }
   };
 
   const addToQueue = (lines: string[]) => {
-    setDistributionQueue(prev => [...prev, ...lines]);
+    setDistributionQueue(prev => {
+      const existing = new Set(prev);
+      const toAdd = lines.filter(l => !existing.has(l));
+      const updated = [...prev, ...toAdd];
+      try { localStorage.setItem('distribution_queue', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
-  const distributeLines = () => {
+  const distributeLines = async () => {
     if (!user || user.role !== 'admin' || distributionQueue.length === 0 || teamMembers.length === 0) return;
 
     const { linesPerMember } = distributionSettings;
@@ -299,8 +417,32 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
       }
     });
 
-    setDistributionHistory(prev => [...prev, ...newHistory]);
-    setDistributionQueue(prev => prev.slice(queueIndex));
+    if (useBackend && isSupabaseEnabled && _supabase && newHistory.length > 0) {
+      try {
+        const payload = newHistory.map(h => ({
+          id: h.id,
+          line: h.line,
+          sent_to: h.sentTo,
+          sent_at: h.sentAt,
+          admin_id: h.adminId
+        }));
+        await _supabase.from('distributions').insert(payload);
+      } catch (err) {
+        console.error('Supabase insert error:', err);
+      }
+    }
+
+    setDistributionHistory(prev => {
+      const updated = [...prev, ...newHistory];
+      try { localStorage.setItem('distribution_history', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
+
+    setDistributionQueue(prev => {
+      const updated = prev.slice(queueIndex);
+      try { localStorage.setItem('distribution_queue', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
   };
 
   const sendChatMessage = (message: string) => {
@@ -344,7 +486,9 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
     addToQueue,
     distributeLines,
     sendChatMessage,
-    deduplicateText
+    deduplicateText,
+    useBackend,
+    setUseBackend
   };
 
   return (

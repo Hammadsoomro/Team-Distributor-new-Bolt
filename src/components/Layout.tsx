@@ -48,7 +48,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   return (
     <div className="min-h-screen bg-gray-50 flex">
       {/* Sidebar */}
-      <div className={`${sidebarCollapsed ? 'w-16' : 'w-64'} bg-white shadow-lg transition-all duration-300 hidden lg:block`}>
+      <div className={`${sidebarCollapsed ? 'w-16' : 'w-64'} bg-white shadow-lg transition-all duration-300 hidden lg:block sticky top-0 h-screen flex flex-col overflow-y-auto`}>
         <div className="p-4">
           <div className="flex items-center justify-between">
             {!sidebarCollapsed && (
@@ -88,7 +88,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
           })}
         </nav>
 
-        <div className="absolute bottom-0 left-0 right-0 p-4 border-t border-gray-200">
+        <div className="mt-auto p-4 border-t border-gray-200">
           <div className="flex items-center space-x-2 mb-4">
             <button
               onClick={() => navigate('/profile')}
